@@ -1,8 +1,8 @@
-# Stereo Camera Measurement
+# Stereo Camera Project
 
 ## Deskripsi Proyek
 
-Proyek ini merupakan implementasi pengukuran dimensi subjek dan objek menggunakan metode **Stereo Vision** dengan dua kamera yang diposisikan berdampingan. Sistem memanfaatkan perbedaan posisi objek pada citra kamera kiri dan kanan (*disparity*) untuk memperkirakan kedalaman atau jarak objek terhadap kamera.
+Proyek ini merupakan implementasi pengukuran dimensi subjek dan objek menggunakan metode **Stereo Vision** dengan dua kamera yang diposisikan berdampingan. Sistem memanfaatkan perbedaan posisi objek pada citra kamera kiri dan kanan (_disparity_) untuk memperkirakan kedalaman atau jarak objek terhadap kamera.
 
 Pengolahan citra dilakukan menggunakan Python, OpenCV, dan NumPy. Sistem menerima input berupa video hasil perekaman dua kamera dan menghasilkan citra rectification, disparity map, depth heatmap, serta hasil pengukuran.
 
@@ -53,16 +53,16 @@ Project-2-Stereo-Camera/
 
 ### Penjelasan File
 
-| File | Fungsi |
-|---|---|
-| `test_camera.py` | Menguji koneksi dan pembacaan kamera. |
-| `record_stereo_video.py` | Merekam video dari kamera kiri dan kanan secara bersamaan. |
-| `check_videos.py` | Memeriksa resolusi, FPS, jumlah frame, dan durasi video. |
-| `stereo_calibration.yaml` | Menyimpan parameter intrinsic, extrinsic, dan hasil stereo calibration. |
-| `stereo_rectification.py` | Melakukan undistortion dan stereo rectification pada video. |
-| `stereo_disparity.py` | Menghitung disparity map dan estimasi kedalaman. |
-| `stereo_measurement.py` | Melakukan pengukuran otomatis berbasis hasil stereo vision. |
-| `stereo_3d_measurement_click.py` | Melakukan pengukuran 3D dengan memilih titik secara manual pada video. |
+| File                             | Fungsi                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------- |
+| `test_camera.py`                 | Menguji koneksi dan pembacaan kamera.                                   |
+| `record_stereo_video.py`         | Merekam video dari kamera kiri dan kanan secara bersamaan.              |
+| `check_videos.py`                | Memeriksa resolusi, FPS, jumlah frame, dan durasi video.                |
+| `stereo_calibration.yaml`        | Menyimpan parameter intrinsic, extrinsic, dan hasil stereo calibration. |
+| `stereo_rectification.py`        | Melakukan undistortion dan stereo rectification pada video.             |
+| `stereo_disparity.py`            | Menghitung disparity map dan estimasi kedalaman.                        |
+| `stereo_measurement.py`          | Melakukan pengukuran otomatis berbasis hasil stereo vision.             |
+| `stereo_3d_measurement_click.py` | Melakukan pengukuran 3D dengan memilih titik secara manual pada video.  |
 
 ## Instalasi
 
@@ -187,19 +187,19 @@ Program akan memilih pasangan video kiri dan kanan terbaru yang memiliki timesta
 
 Kontrol program:
 
-| Tombol | Fungsi |
-|---|---|
-| `SPACE` | Play/Pause video |
-| `LEFT` | Mundur satu frame ketika video dijeda |
-| `RIGHT` | Maju satu frame ketika video dijeda |
-| `1` | Memilih mode pengukuran tinggi |
-| `2` | Memilih mode pengukuran lebar |
-| `3` | Memilih mode pengukuran panjang |
+| Tombol     | Fungsi                                             |
+| ---------- | -------------------------------------------------- |
+| `SPACE`    | Play/Pause video                                   |
+| `LEFT`     | Mundur satu frame ketika video dijeda              |
+| `RIGHT`    | Maju satu frame ketika video dijeda                |
+| `1`        | Memilih mode pengukuran tinggi                     |
+| `2`        | Memilih mode pengukuran lebar                      |
+| `3`        | Memilih mode pengukuran panjang                    |
 | Klik mouse | Menentukan titik pengukuran pada panel kamera kiri |
-| `U` | Membatalkan titik terakhir |
-| `C` | Menghapus titik pengukuran |
-| `E` | Mengekspor hasil pengukuran ke CSV |
-| `Q` | Keluar dari program |
+| `U`        | Membatalkan titik terakhir                         |
+| `C`        | Menghapus titik pengukuran                         |
+| `E`        | Mengekspor hasil pengukuran ke CSV                 |
+| `Q`        | Keluar dari program                                |
 
 Pengukuran dilakukan dengan memilih dua titik pada bagian yang ingin diukur. Sistem memanfaatkan informasi disparity untuk memperoleh koordinat 3D dan menghitung jarak antara kedua titik dalam satuan sentimeter.
 
@@ -224,13 +224,13 @@ Parameter kalibrasi disimpan dalam file `stereo_calibration.yaml`, yang mencakup
 
 Parameter kalibrasi yang digunakan pada proyek ini:
 
-| Parameter | Nilai |
-|---|---:|
-| Resolusi kalibrasi | 640 × 480 piksel |
-| Focal length | 400.66 piksel |
-| Baseline | 10.36 cm |
-| Ukuran kotak chessboard | 2.5 cm |
-| Jumlah pasangan citra kalibrasi | 32 |
+| Parameter                       |            Nilai |
+| ------------------------------- | ---------------: |
+| Resolusi kalibrasi              | 640 × 480 piksel |
+| Focal length                    |    400.66 piksel |
+| Baseline                        |         10.36 cm |
+| Ukuran kotak chessboard         |           2.5 cm |
+| Jumlah pasangan citra kalibrasi |               32 |
 
 Parameter tersebut harus sesuai dengan konfigurasi kamera yang digunakan saat pengambilan data.
 
