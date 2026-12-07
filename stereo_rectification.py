@@ -3,12 +3,10 @@ import cv2
 import numpy as np
 import os
 
-# ============================================================
-# 1. KONFIGURASI
-# ============================================================
+# KONFIGURASI
 
-LEFT_VIDEO = "videos/left_video_20261205_232217.mp4"
-RIGHT_VIDEO = "videos/right_video_20261205_232217.mp4"
+LEFT_VIDEO = "videos/left_video_20261206_005832.mp4"
+RIGHT_VIDEO = "videos/right_video_20261206_005832.mp4"
 
 CALIBRATION_FILE = "stereo_calibration.yaml"
 
@@ -21,9 +19,15 @@ STEREO_OUTPUT = os.path.join(OUTPUT_DIR, "stereo_rectified.mp4")
 WIDTH = 640
 HEIGHT = 480
 
-# ============================================================
-# 2. MEMBACA PARAMETER KALIBRASI
-# ============================================================
+# Pengaturan kecepatan preview
+PREVIEW_FPS = 15
+
+# Jarak antar garis epipolar
+EPIPOLAR_SPACING = 40
+
+
+
+# MEMBACA PARAMETER KALIBRASI
 
 def load_calibration(filename):
 
@@ -48,26 +52,37 @@ def load_calibration(filename):
 
     fs.release()
 
-    if any(x is None for x in [K1, D1, K2, D2, R1, R2, P1, P2]):
+    parameters = [K1, D1, K2, D2, R1, R2, P1, P2]
+
+    if any(parameter is None for parameter in parameters):
         raise RuntimeError("Parameter kalibrasi tidak lengkap!")
+
+    if image_size is None or image_size.size < 2:
+        raise RuntimeError("Parameter image_size tidak ditemukan!")
 
     calibration_width = int(image_size[0][0])
     calibration_height = int(image_size[1][0])
 
+    if (calibration_width, calibration_height) != (WIDTH, HEIGHT):
+        raise RuntimeError(
+            f"Resolusi kalibrasi {calibration_width}x{calibration_height} "
+            f"tidak sesuai dengan konfigurasi {WIDTH}x{HEIGHT}!"
+        )
+
     print("\n========== CALIBRATION INFO ==========")
     print(f"Image size : {calibration_width} x {calibration_height}")
-    print("Left camera intrinsic matrix:")
+
+    print("\nLeft camera intrinsic matrix:")
     print(K1)
-    print("Right camera intrinsic matrix:")
+
+    print("\nRight camera intrinsic matrix:")
     print(K2)
-    print("======================================\n")
+
+    print("\n======================================\n")
 
     return K1, D1, K2, D2, R1, R2, P1, P2
 
-
-# ============================================================
 # 3. MEMBUAT RECTIFICATION MAP
-# ============================================================
 
 def create_rectification_maps(K1, D1, K2, D2, R1, R2, P1, P2):
 
@@ -87,10 +102,7 @@ def create_rectification_maps(K1, D1, K2, D2, R1, R2, P1, P2):
 
     return map_left_x, map_left_y, map_right_x, map_right_y
 
-
-# ============================================================
-# 4. MEMBUKA VIDEO
-# ============================================================
+# MEMBUKA VIDEO
 
 def open_videos():
 
@@ -101,6 +113,7 @@ def open_videos():
         raise RuntimeError("Video kamera kiri gagal dibuka!")
 
     if not cap_right.isOpened():
+        cap_left.release()
         raise RuntimeError("Video kamera kanan gagal dibuka!")
 
     left_frames = int(cap_left.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -117,17 +130,28 @@ def open_videos():
     print("================================\n")
 
     if left_fps <= 0 or right_fps <= 0:
+        cap_left.release()
+        cap_right.release()
         raise RuntimeError("FPS video tidak valid!")
 
-    if left_fps != right_fps:
+    if abs(left_fps - right_fps) > 0.01:
+        cap_left.release()
+        cap_right.release()
         raise RuntimeError("FPS kedua video berbeda!")
 
-    return cap_left, cap_right, min(left_frames, right_frames), left_fps
+    if left_frames <= 0 or right_frames <= 0:
+        cap_left.release()
+        cap_right.release()
+        raise RuntimeError("Jumlah frame video tidak valid!")
 
+    return (
+        cap_left,
+        cap_right,
+        min(left_frames, right_frames),
+        left_fps
+    )
 
-# ============================================================
-# 5. MEMBUAT VIDEO OUTPUT
-# ============================================================
+# MEMBUAT VIDEO OUTPUT
 
 def create_video_writers(fps):
 
@@ -136,30 +160,54 @@ def create_video_writers(fps):
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
 
     writer_left = cv2.VideoWriter(
-        LEFT_OUTPUT, fourcc, fps, (WIDTH, HEIGHT)
+        LEFT_OUTPUT,
+        fourcc,
+        fps,
+        (WIDTH, HEIGHT)
     )
 
     writer_right = cv2.VideoWriter(
-        RIGHT_OUTPUT, fourcc, fps, (WIDTH, HEIGHT)
+        RIGHT_OUTPUT,
+        fourcc,
+        fps,
+        (WIDTH, HEIGHT)
     )
 
     writer_stereo = cv2.VideoWriter(
-        STEREO_OUTPUT, fourcc, fps, (WIDTH * 2, HEIGHT)
+        STEREO_OUTPUT,
+        fourcc,
+        fps,
+        (WIDTH * 2, HEIGHT)
     )
 
-    if not all([
-        writer_left.isOpened(),
-        writer_right.isOpened(),
-        writer_stereo.isOpened()
-    ]):
+    writers = [writer_left, writer_right, writer_stereo]
+
+    if not all(writer.isOpened() for writer in writers):
+        for writer in writers:
+            writer.release()
+
         raise RuntimeError("VideoWriter gagal dibuat!")
 
     return writer_left, writer_right, writer_stereo
 
 
-# ============================================================
-# 6. PROSES STEREO RECTIFICATION
-# ============================================================
+# MENAMPILKAN GARIS EPIPOLAR
+
+def draw_epipolar_lines(stereo_view):
+
+    for y in range(0, HEIGHT, EPIPOLAR_SPACING):
+
+        cv2.line(
+            stereo_view,
+            (0, y),
+            (WIDTH * 2, y),
+            (0, 255, 0),
+            1
+        )
+
+    return stereo_view
+
+# PROSES STEREO RECTIFICATION
 
 def main():
 
@@ -167,29 +215,47 @@ def main():
     print("       STEREO RECTIFICATION")
     print("====================================")
 
-    # Membaca parameter kalibrasi
-    calibration = load_calibration(CALIBRATION_FILE)
+    cap_left = None
+    cap_right = None
 
-    K1, D1, K2, D2, R1, R2, P1, P2 = calibration
-
-    # Membuat rectification map
-    maps = create_rectification_maps(
-        K1, D1, K2, D2, R1, R2, P1, P2
-    )
-
-    map_left_x, map_left_y, map_right_x, map_right_y = maps
-
-    # Membuka kedua video
-    cap_left, cap_right, total_frames, fps = open_videos()
-
-    # Membuat output video
-    writer_left, writer_right, writer_stereo = create_video_writers(fps)
+    writer_left = None
+    writer_right = None
+    writer_stereo = None
 
     frame_count = 0
 
-    print("Memulai proses rectification...\n")
-
     try:
+
+        # Membaca parameter kalibrasi
+        calibration = load_calibration(CALIBRATION_FILE)
+
+        K1, D1, K2, D2, R1, R2, P1, P2 = calibration
+
+        # Membuat rectification map
+        maps = create_rectification_maps(
+            K1, D1, K2, D2, R1, R2, P1, P2
+        )
+
+        map_left_x, map_left_y, map_right_x, map_right_y = maps
+
+        # Membuka kedua video
+        cap_left, cap_right, total_frames, fps = open_videos()
+
+        # Membuat video output
+        writer_left, writer_right, writer_stereo = create_video_writers(fps)
+
+        # Menghitung jeda preview
+        preview_delay = max(1, int(1000 / PREVIEW_FPS))
+
+        print("====================================")
+        print(f"Input FPS       : {fps:.2f}")
+        print(f"Preview FPS     : {PREVIEW_FPS}")
+        print(f"Preview delay   : {preview_delay} ms")
+        print(f"Total frames    : {total_frames}")
+        print("====================================\n")
+
+        print("Memulai proses rectification...")
+        print("Tekan Q untuk menghentikan proses.\n")
 
         while frame_count < total_frames:
 
@@ -200,17 +266,19 @@ def main():
                 print("Frame tidak tersedia. Proses dihentikan.")
                 break
 
-            # Pastikan resolusi sesuai kalibrasi
+            # Memastikan resolusi sesuai kalibrasi
             if frame_left.shape[:2] != (HEIGHT, WIDTH):
-                raise RuntimeError("Resolusi video kiri tidak sesuai kalibrasi!")
+                raise RuntimeError(
+                    "Resolusi video kiri tidak sesuai kalibrasi!"
+                )
 
             if frame_right.shape[:2] != (HEIGHT, WIDTH):
-                raise RuntimeError("Resolusi video kanan tidak sesuai kalibrasi!")
+                raise RuntimeError(
+                    "Resolusi video kanan tidak sesuai kalibrasi!"
+                )
 
-            # ------------------------------------------------
-            # RECTIFICATION
-            # ------------------------------------------------
-
+            # STEREO RECTIFICATION
+            
             rect_left = cv2.remap(
                 frame_left,
                 map_left_x,
@@ -225,32 +293,21 @@ def main():
                 interpolation=cv2.INTER_LINEAR
             )
 
-            # ------------------------------------------------
-            # SIMPAN VIDEO KIRI DAN KANAN
-            # ------------------------------------------------
+            # MENYIMPAN VIDEO KIRI DAN KANAN
+            
 
             writer_left.write(rect_left)
             writer_right.write(rect_right)
 
-            # ------------------------------------------------
-            # GABUNGKAN VIDEO
-            # ------------------------------------------------
-
+            # MENGGABUNGKAN VIDEO
+        
             stereo_view = cv2.hconcat([
                 rect_left,
                 rect_right
             ])
 
-            # Garis epipolar horizontal
-            for y in range(0, HEIGHT, 40):
-
-                cv2.line(
-                    stereo_view,
-                    (0, y),
-                    (WIDTH * 2, y),
-                    (0, 255, 0),
-                    1
-                )
+            # Menambahkan garis epipolar
+            stereo_view = draw_epipolar_lines(stereo_view)
 
             # Informasi frame
             cv2.putText(
@@ -263,20 +320,24 @@ def main():
                 2
             )
 
+            # Menyimpan video stereo
             writer_stereo.write(stereo_view)
 
-            # ------------------------------------------------
             # PREVIEW
-            # ------------------------------------------------
 
             cv2.imshow(
                 "Stereo Rectification - Left | Right",
                 stereo_view
             )
 
+            # Mengatur kecepatan preview
+            key = cv2.waitKey(preview_delay) & 0xFF
+
             frame_count += 1
 
-            if frame_count % 30 == 0:
+            # Menampilkan progress
+            if frame_count % 30 == 0 or frame_count == total_frames:
+
                 progress = frame_count / total_frames * 100
 
                 print(
@@ -284,21 +345,32 @@ def main():
                     f"({progress:.1f}%)"
                 )
 
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                print("Proses dihentikan oleh pengguna.")
+            if key == ord("q"):
+                print("\nProses dihentikan oleh pengguna.")
                 break
 
     finally:
 
-        cap_left.release()
-        cap_right.release()
+        # Melepaskan seluruh resource
+        if cap_left is not None:
+            cap_left.release()
 
-        writer_left.release()
-        writer_right.release()
-        writer_stereo.release()
+        if cap_right is not None:
+            cap_right.release()
+
+        if writer_left is not None:
+            writer_left.release()
+
+        if writer_right is not None:
+            writer_right.release()
+
+        if writer_stereo is not None:
+            writer_stereo.release()
 
         cv2.destroyAllWindows()
 
+    # INFORMASI OUTPUT
+    
     print("\n====================================")
     print("RECTIFICATION SELESAI")
     print("====================================")
@@ -308,10 +380,7 @@ def main():
     print(f"Video stereo   : {STEREO_OUTPUT}")
     print("====================================")
 
-
-# ============================================================
-# 7. PROGRAM UTAMA
-# ============================================================
+# PROGRAM UTAMA
 
 if __name__ == "__main__":
     main()

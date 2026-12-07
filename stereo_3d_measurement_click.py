@@ -6,9 +6,8 @@ import glob
 import re
 from datetime import datetime
 
-# ============================================================
 # KONFIGURASI
-# ============================================================
+
 VIDEO_DIR = "videos"
 CALIBRATION_FILE = "stereo_calibration.yaml"
 OUTPUT_DIR = "output/3d_measurement"
@@ -19,7 +18,7 @@ BLOCK_SIZE = 5           # ganjil
 MIN_DEPTH_CM = 20.0
 MAX_DEPTH_CM = 500.0
 PATCH_RADIUS = 4
-PLAYBACK_DELAY_MS = 33   # sekitar 30 FPS; bisa diperlambat dengan nilai lebih besar
+PLAYBACK_DELAY_MS = 50   # sekitar 30 FPS; bisa diperlambat dengan nilai lebih besar
 
 WINDOW_NAME = "STEREO 3D MEASUREMENT - RECORDED VIDEO"
 

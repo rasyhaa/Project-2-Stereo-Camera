@@ -4,9 +4,7 @@ import numpy as np
 import os
 import csv
 
-# ==========================================
 # CONFIGURATION
-# ==========================================
 
 LEFT_VIDEO = "output/rectified/left_rectified.mp4"
 RIGHT_VIDEO = "output/rectified/right_rectified.mp4"
@@ -23,10 +21,7 @@ MIN_DISPARITY = 0
 NUM_DISPARITIES = 128
 BLOCK_SIZE = 5
 
-
-# ==========================================
 # LOAD CALIBRATION
-# ==========================================
 
 def load_calibration():
     fs = cv2.FileStorage(
@@ -51,10 +46,7 @@ def load_calibration():
 
     return focal, baseline
 
-
-# ==========================================
 # STEREO MATCHER
-# ==========================================
 
 def create_matcher():
     return cv2.StereoSGBM_create(
@@ -71,10 +63,7 @@ def create_matcher():
         mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY
     )
 
-
-# ==========================================
 # HUMAN DETECTOR - HOG
-# ==========================================
 
 def create_human_detector():
     hog = cv2.HOGDescriptor()
@@ -105,10 +94,7 @@ def detect_human(frame, hog):
 
     return x, y, w, h
 
-
-# ==========================================
 # RECTANGULAR OBJECT DETECTOR
-# ==========================================
 
 def detect_rectangular_object(frame, person_box):
     x, y, w, h = person_box
@@ -203,10 +189,7 @@ def detect_rectangular_object(frame, person_box):
 
     return int(ox), int(oy), int(ow), int(oh)
 
-
-# ==========================================
 # DEPTH ESTIMATION
-# ==========================================
 
 def estimate_depth(disparity, box, focal, baseline):
     x, y, w, h = box
@@ -244,10 +227,7 @@ def estimate_depth(disparity, box, focal, baseline):
 
     return depth, median_disparity
 
-
-# ==========================================
 # MEASUREMENT
-# ==========================================
 
 def calculate_dimensions(box, depth, focal):
     x, y, w, h = box
@@ -257,10 +237,7 @@ def calculate_dimensions(box, depth, focal):
 
     return width_cm, height_cm
 
-
-# ==========================================
 # MAIN PROGRAM
-# ==========================================
 
 def main():
 
@@ -360,10 +337,8 @@ def main():
             human_data = None
             object_data = None
 
-            # ----------------------------------
             # HUMAN DETECTION
-            # ----------------------------------
-
+            
             human_box = detect_human(
                 frame_l,
                 hog
@@ -434,10 +409,8 @@ def main():
                         2
                     )
 
-                # ------------------------------
                 # OBJECT DETECTION
-                # ------------------------------
-
+    
                 object_box = detect_rectangular_object(
                     frame_l,
                     human_box
@@ -499,9 +472,7 @@ def main():
                             2
                         )
 
-            # ----------------------------------
             # CSV DATA
-            # ----------------------------------
 
             human_values = (
                 human_data if human_data is not None
@@ -519,9 +490,7 @@ def main():
                 + list(object_values)
             )
 
-            # ----------------------------------
             # OUTPUT
-            # ----------------------------------
 
             cv2.imshow(
                 "Automatic Stereo Measurement",

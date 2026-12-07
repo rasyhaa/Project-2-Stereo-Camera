@@ -3,9 +3,7 @@ import cv2
 import os
 from datetime import datetime
 
-# ==================================================
-# 1. CONFIGURATION
-# ==================================================
+# CONFIGURATION
 
 LEFT_CAM_ID = 2
 RIGHT_CAM_ID = 4    
@@ -19,10 +17,7 @@ OUTPUT_DIR = os.path.join(BASE_DIR, "videos")
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-
-# ==================================================
-# 2. OPEN TWO WEBCAMS
-# ==================================================
+# OPEN TWO WEBCAMS
 
 left_cam = cv2.VideoCapture(LEFT_CAM_ID, cv2.CAP_V4L2)
 right_cam = cv2.VideoCapture(RIGHT_CAM_ID, cv2.CAP_V4L2)
@@ -41,10 +36,7 @@ if not right_cam.isOpened():
 
 print("Kedua webcam berhasil dibuka!")
 
-
-# ==================================================
-# 3. VIDEO WRITER
-# ==================================================
+# VIDEO WRITER
 
 left_writer = None
 right_writer = None
@@ -66,10 +58,7 @@ right_path = os.path.join(
     f"right_video_{timestamp}.mp4"
 )
 
-
-# ==================================================
 # 4. MAIN LOOP
-# ==================================================
 
 print("\n===================================")
 print("       STEREO VIDEO RECORDER")
@@ -165,9 +154,7 @@ try:
 
         key = cv2.waitKey(1) & 0xFF
 
-        # ==========================================
         # START / STOP RECORDING
-        # ==========================================
 
         if key == ord(' '):
 
@@ -214,9 +201,7 @@ try:
 
 finally:
 
-    # ==========================================
-    # 5. RELEASE RESOURCES
-    # ==========================================
+    # RELEASE RESOURCES
 
     if left_writer is not None:
         left_writer.release()

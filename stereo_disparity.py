@@ -3,10 +3,7 @@ import cv2
 import numpy as np
 import os
 
-# ==================================================
-# 1. KONFIGURASI
-# ==================================================
-
+# Konfigurasi video
 LEFT_VIDEO = "output/rectified/left_rectified.mp4"
 RIGHT_VIDEO = "output/rectified/right_rectified.mp4"
 CALIBRATION_FILE = "stereo_calibration.yaml"
@@ -22,18 +19,17 @@ HEIGHT = 480
 
 # Parameter StereoSGBM
 MIN_DISPARITY = 0
-NUM_DISPARITIES = 128  # Harus kelipatan 16
+NUM_DISPARITIES = 128
 BLOCK_SIZE = 5
 
-# Batas visualisasi depth (cm)
+# Batas visualisasi depth dalam cm
 MIN_DEPTH_CM = 20
 MAX_DEPTH_CM = 300
 
+# Pengaturan preview
+PREVIEW_DELAY = 33
 
-# ==================================================
-# 2. MEMBACA PARAMETER KALIBRASI
-# ==================================================
-
+# Membaca parameter kalibrasi
 def load_calibration():
 
     fs = cv2.FileStorage(
@@ -53,8 +49,6 @@ def load_calibration():
         raise RuntimeError("P1 atau P2 tidak ditemukan!")
 
     focal_length = float(P1[0, 0])
-
-    # Baseline diperoleh dari translasi proyeksi kamera kanan
     baseline_cm = abs(float(P2[0, 3] / P2[0, 0]))
 
     print("\n========== PARAMETER STEREO ==========")
@@ -65,25 +59,19 @@ def load_calibration():
     return focal_length, baseline_cm
 
 
-# ==================================================
-# 3. MEMBUAT STEREO MATCHER
-# ==================================================
-
+# Membuat stereo matcher
 def create_stereo_matcher():
 
     stereo = cv2.StereoSGBM_create(
         minDisparity=MIN_DISPARITY,
         numDisparities=NUM_DISPARITIES,
         blockSize=BLOCK_SIZE,
-
         P1=8 * BLOCK_SIZE**2,
         P2=32 * BLOCK_SIZE**2,
-
         disp12MaxDiff=1,
         uniquenessRatio=10,
         speckleWindowSize=100,
         speckleRange=2,
-
         preFilterCap=31,
         mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY
     )
@@ -91,10 +79,7 @@ def create_stereo_matcher():
     return stereo
 
 
-# ==================================================
-# 4. MEMBUAT VIDEO OUTPUT
-# ==================================================
-
+# Membuat video output
 def create_writers(fps):
 
     os.makedirs(DISPARITY_DIR, exist_ok=True)
@@ -122,20 +107,17 @@ def create_writers(fps):
         raise RuntimeError("Gagal membuat video disparity!")
 
     if not heatmap_writer.isOpened():
+        disparity_writer.release()
         raise RuntimeError("Gagal membuat video heatmap!")
 
     return disparity_writer, heatmap_writer
 
 
-# ==================================================
-# 5. MENGHITUNG DEPTH
-# ==================================================
-
+# Menghitung depth
 def calculate_depth(disparity, focal_length, baseline_cm):
 
     depth = np.zeros(disparity.shape, dtype=np.float32)
 
-    # Hanya disparity positif dan valid yang digunakan
     valid = (
         np.isfinite(disparity) &
         (disparity > 0)
@@ -148,69 +130,225 @@ def calculate_depth(disparity, focal_length, baseline_cm):
     return depth, valid
 
 
-# ==================================================
-# 6. PROSES VIDEO
-# ==================================================
+# Membuat visualisasi disparity
+def create_disparity_visual(disparity, valid):
 
+    disparity_visual = np.zeros(
+        (HEIGHT, WIDTH),
+        dtype=np.uint8
+    )
+
+    disparity_visual[valid] = np.clip(
+        disparity[valid] * 255.0 / NUM_DISPARITIES,
+        0,
+        255
+    ).astype(np.uint8)
+
+    disparity_color = cv2.applyColorMap(
+        disparity_visual,
+        cv2.COLORMAP_JET
+    )
+
+    disparity_color[~valid] = 0
+
+    return disparity_color
+
+
+# Membuat visualisasi depth heatmap
+def create_depth_heatmap(depth, valid):
+
+    depth_visual = np.zeros(
+        (HEIGHT, WIDTH),
+        dtype=np.uint8
+    )
+
+    depth_in_range = (
+        valid &
+        (depth >= MIN_DEPTH_CM) &
+        (depth <= MAX_DEPTH_CM)
+    )
+
+    depth_visual[depth_in_range] = np.clip(
+        (MAX_DEPTH_CM - depth[depth_in_range]) /
+        (MAX_DEPTH_CM - MIN_DEPTH_CM) * 255,
+        0,
+        255
+    ).astype(np.uint8)
+
+    heatmap = cv2.applyColorMap(
+        depth_visual,
+        cv2.COLORMAP_JET
+    )
+
+    heatmap[~depth_in_range] = 0
+
+    if np.any(depth_in_range):
+        median_depth = np.median(
+            depth[depth_in_range]
+        )
+        info = f"Median depth: {median_depth:.1f} cm"
+    else:
+        info = "No valid depth"
+
+    cv2.putText(
+        heatmap,
+        info,
+        (15, 30),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (255, 255, 255),
+        2
+    )
+
+    return heatmap
+
+
+# Menampilkan preview
+def show_preview(disparity_color, heatmap):
+
+    preview = cv2.hconcat([
+        disparity_color,
+        heatmap
+    ])
+
+    cv2.putText(
+        preview,
+        "DISPARITY",
+        (15, 465),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (255, 255, 255),
+        2
+    )
+
+    cv2.putText(
+        preview,
+        "DEPTH HEATMAP",
+        (WIDTH + 15, 465),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (255, 255, 255),
+        2
+    )
+
+    cv2.imshow(
+        "Stereo Disparity and Depth",
+        preview
+    )
+
+
+# Proses video
 def main():
+
+    cap_left = None
+    cap_right = None
+    disparity_writer = None
+    heatmap_writer = None
+
+    frame_count = 0
+    stopped_by_user = False
 
     print("\n====================================")
     print("       STEREO DISPARITY")
     print("====================================")
 
-    focal_length, baseline_cm = load_calibration()
-
-    cap_left = cv2.VideoCapture(LEFT_VIDEO)
-    cap_right = cv2.VideoCapture(RIGHT_VIDEO)
-
-    if not cap_left.isOpened():
-        raise RuntimeError("Video kiri gagal dibuka!")
-
-    if not cap_right.isOpened():
-        raise RuntimeError("Video kanan gagal dibuka!")
-
-    fps_left = cap_left.get(cv2.CAP_PROP_FPS)
-    fps_right = cap_right.get(cv2.CAP_PROP_FPS)
-
-    total_left = int(cap_left.get(cv2.CAP_PROP_FRAME_COUNT))
-    total_right = int(cap_right.get(cv2.CAP_PROP_FRAME_COUNT))
-
-    if fps_left <= 0 or fps_right <= 0:
-        raise RuntimeError("FPS video tidak valid!")
-
-    if abs(fps_left - fps_right) > 0.01:
-        raise RuntimeError("FPS kedua video berbeda!")
-
-    if total_left != total_right:
-        raise RuntimeError("Jumlah frame kedua video berbeda!")
-
-    if abs(fps_left - 30.0) > 0.1:
-        print("PERINGATAN: FPS video bukan 30 FPS.")
-
-    print(f"FPS          : {fps_left}")
-    print(f"Total frames : {total_left}")
-
-    matcher = create_stereo_matcher()
-
-    disparity_writer, heatmap_writer = create_writers(fps_left)
-
-    frame_count = 0
-
     try:
 
-        while True:
+        focal_length, baseline_cm = load_calibration()
+
+        if not os.path.exists(LEFT_VIDEO):
+            raise FileNotFoundError(
+                f"Video kiri tidak ditemukan: {LEFT_VIDEO}"
+            )
+
+        if not os.path.exists(RIGHT_VIDEO):
+            raise FileNotFoundError(
+                f"Video kanan tidak ditemukan: {RIGHT_VIDEO}"
+            )
+
+        cap_left = cv2.VideoCapture(LEFT_VIDEO)
+        cap_right = cv2.VideoCapture(RIGHT_VIDEO)
+
+        if not cap_left.isOpened():
+            raise RuntimeError("Video kiri gagal dibuka!")
+
+        if not cap_right.isOpened():
+            raise RuntimeError("Video kanan gagal dibuka!")
+
+        fps_left = cap_left.get(cv2.CAP_PROP_FPS)
+        fps_right = cap_right.get(cv2.CAP_PROP_FPS)
+
+        total_left = int(
+            cap_left.get(cv2.CAP_PROP_FRAME_COUNT)
+        )
+
+        total_right = int(
+            cap_right.get(cv2.CAP_PROP_FRAME_COUNT)
+        )
+
+        if fps_left <= 0 or fps_right <= 0:
+            raise RuntimeError("FPS video tidak valid!")
+
+        if abs(fps_left - fps_right) > 0.01:
+            raise RuntimeError("FPS kedua video berbeda!")
+
+        if total_left <= 0 or total_right <= 0:
+            raise RuntimeError("Jumlah frame video tidak valid!")
+
+        total_frames = min(total_left, total_right)
+
+        duration_left = total_left / fps_left
+        duration_right = total_right / fps_right
+
+        print(f"FPS video kiri  : {fps_left:.2f}")
+        print(f"FPS video kanan : {fps_right:.2f}")
+        print(f"Frame video kiri  : {total_left}")
+        print(f"Frame video kanan : {total_right}")
+        print(f"Durasi video kiri  : {duration_left:.2f} detik")
+        print(f"Durasi video kanan : {duration_right:.2f} detik")
+        print(f"Frame yang diproses: {total_frames}")
+
+        if total_left != total_right:
+            print(
+                "PERINGATAN: Jumlah frame berbeda. "
+                "Pemrosesan menggunakan jumlah frame minimum."
+            )
+
+        if abs(fps_left - 30.0) > 0.1:
+            print("PERINGATAN: FPS sumber bukan 30 FPS.")
+
+        matcher = create_stereo_matcher()
+
+        disparity_writer, heatmap_writer = create_writers(
+            fps_left
+        )
+
+        print("\nPemrosesan dimulai...")
+        print("Tekan Q untuk menghentikan proses.\n")
+
+        while frame_count < total_frames:
 
             ret_left, frame_left = cap_left.read()
             ret_right, frame_right = cap_right.read()
 
             if not ret_left or not ret_right:
+
+                print("\nPembacaan frame terhenti.")
+                print(f"Frame terakhir: {frame_count}")
+                print(f"Status video kiri : {ret_left}")
+                print(f"Status video kanan: {ret_right}")
+
                 break
 
             if frame_left.shape[:2] != (HEIGHT, WIDTH):
-                raise RuntimeError("Resolusi video kiri tidak sesuai!")
+                raise RuntimeError(
+                    "Resolusi video kiri tidak sesuai!"
+                )
 
             if frame_right.shape[:2] != (HEIGHT, WIDTH):
-                raise RuntimeError("Resolusi video kanan tidak sesuai!")
+                raise RuntimeError(
+                    "Resolusi video kanan tidak sesuai!"
+                )
 
             # Konversi citra menjadi grayscale
             gray_left = cv2.cvtColor(
@@ -223,171 +361,80 @@ def main():
                 cv2.COLOR_BGR2GRAY
             )
 
-            # ------------------------------------------
-            # DISPARITY
-            # ------------------------------------------
-
+            # Menghitung disparity
             disparity_raw = matcher.compute(
                 gray_left,
                 gray_right
             )
 
-            # Hasil StereoSGBM memiliki skala fixed-point 16
-            disparity = disparity_raw.astype(
-                np.float32
-            ) / 16.0
+            disparity = (
+                disparity_raw.astype(np.float32) / 16.0
+            )
 
-            # ------------------------------------------
-            # DEPTH ESTIMATION
-            # ------------------------------------------
-
+            # Menghitung depth
             depth, valid = calculate_depth(
                 disparity,
                 focal_length,
                 baseline_cm
             )
 
-            # ------------------------------------------
-            # VISUALISASI DISPARITY
-            # ------------------------------------------
-
-            disparity_visual = np.zeros(
-                (HEIGHT, WIDTH),
-                dtype=np.uint8
+            # Membuat visualisasi
+            disparity_color = create_disparity_visual(
+                disparity,
+                valid
             )
 
-            disparity_visual[valid] = np.clip(
-                disparity[valid] * 255.0 / NUM_DISPARITIES,
-                0,
-                255
-            ).astype(np.uint8)
-
-            disparity_color = cv2.applyColorMap(
-                disparity_visual,
-                cv2.COLORMAP_JET
+            heatmap = create_depth_heatmap(
+                depth,
+                valid
             )
 
-            # Tandai area disparity tidak valid
-            disparity_color[~valid] = 0
-
-            # ------------------------------------------
-            # VISUALISASI DEPTH HEATMAP
-            # ------------------------------------------
-
-            depth_visual = np.zeros(
-                (HEIGHT, WIDTH),
-                dtype=np.uint8
-            )
-
-            depth_in_range = (
-                valid &
-                (depth >= MIN_DEPTH_CM) &
-                (depth <= MAX_DEPTH_CM)
-            )
-
-            depth_visual[depth_in_range] = np.clip(
-                (MAX_DEPTH_CM - depth[depth_in_range]) /
-                (MAX_DEPTH_CM - MIN_DEPTH_CM) * 255,
-                0,
-                255
-            ).astype(np.uint8)
-
-            heatmap = cv2.applyColorMap(
-                depth_visual,
-                cv2.COLORMAP_JET
-            )
-
-            heatmap[~depth_in_range] = 0
-
-            # ------------------------------------------
-            # INFORMASI DEPTH
-            # ------------------------------------------
-
-            if np.any(depth_in_range):
-
-                median_depth = np.median(
-                    depth[depth_in_range]
-                )
-
-                info = f"Median depth: {median_depth:.1f} cm"
-
-            else:
-
-                info = "No valid depth"
-
-            cv2.putText(
-                heatmap,
-                info,
-                (15, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (255, 255, 255),
-                2
-            )
-
-            # ------------------------------------------
-            # SIMPAN VIDEO
-            # ------------------------------------------
-
+            # Menyimpan hasil
             disparity_writer.write(disparity_color)
             heatmap_writer.write(heatmap)
 
-            # ------------------------------------------
-            # TAMPILKAN PREVIEW
-            # ------------------------------------------
-
-            preview = cv2.hconcat([
+            # Menampilkan preview
+            show_preview(
                 disparity_color,
                 heatmap
-            ])
-
-            cv2.putText(
-                preview,
-                "DISPARITY",
-                (15, 465),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                (255, 255, 255),
-                2
-            )
-
-            cv2.putText(
-                preview,
-                "DEPTH HEATMAP",
-                (WIDTH + 15, 465),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                (255, 255, 255),
-                2
-            )
-
-            cv2.imshow(
-                "Stereo Disparity and Depth",
-                preview
             )
 
             frame_count += 1
 
-            if frame_count % 30 == 0:
+            if frame_count % 30 == 0 or frame_count == total_frames:
 
-                progress = frame_count / total_left * 100
+                progress = (
+                    frame_count / total_frames
+                ) * 100
 
                 print(
-                    f"Progress: {frame_count}/{total_left} "
+                    f"Progress: {frame_count}/{total_frames} "
                     f"({progress:.1f}%)"
                 )
 
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                print("Proses dihentikan pengguna.")
+            key = cv2.waitKey(PREVIEW_DELAY) & 0xFF
+
+            if key == ord("q"):
+                print("\nProses dihentikan pengguna.")
+                stopped_by_user = True
                 break
+
+        if frame_count == total_frames:
+            print("\nSemua frame berhasil diproses.")
 
     finally:
 
-        cap_left.release()
-        cap_right.release()
+        if cap_left is not None:
+            cap_left.release()
 
-        disparity_writer.release()
-        heatmap_writer.release()
+        if cap_right is not None:
+            cap_right.release()
+
+        if disparity_writer is not None:
+            disparity_writer.release()
+
+        if heatmap_writer is not None:
+            heatmap_writer.release()
 
         cv2.destroyAllWindows()
 
@@ -397,12 +444,17 @@ def main():
     print(f"Frame diproses : {frame_count}")
     print(f"Disparity      : {DISPARITY_OUTPUT}")
     print(f"Depth heatmap  : {HEATMAP_OUTPUT}")
+
+    if stopped_by_user:
+        print("Status         : Dihentikan pengguna")
+    elif frame_count == total_frames:
+        print("Status         : Selesai")
+    else:
+        print("Status         : Berhenti sebelum semua frame selesai")
+
     print("====================================")
 
 
-# ==================================================
-# 7. PROGRAM UTAMA
-# ==================================================
-
+# Program utama
 if __name__ == "__main__":
     main()
