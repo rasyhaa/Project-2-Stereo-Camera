@@ -5,8 +5,8 @@ import os
 
 # KONFIGURASI
 
-LEFT_VIDEO = "videos/left_video_20261206_005832.mp4"
-RIGHT_VIDEO = "videos/right_video_20261206_005832.mp4"
+LEFT_VIDEO = "videos/left_video_20261208_063351.mp4"
+RIGHT_VIDEO = "videos/right_video_20261208_063351.mp4"
 
 CALIBRATION_FILE = "stereo_calibration.yaml"
 

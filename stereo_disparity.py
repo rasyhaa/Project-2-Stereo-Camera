@@ -19,8 +19,8 @@ HEIGHT = 480
 
 # Parameter StereoSGBM
 MIN_DISPARITY = 0
-NUM_DISPARITIES = 128
-BLOCK_SIZE = 5
+NUM_DISPARITIES = 128  # kelipatan 16; jangan dinaikkan tanpa uji
+BLOCK_SIZE = 7
 
 # Batas visualisasi depth dalam cm
 MIN_DEPTH_CM = 20
@@ -118,9 +118,13 @@ def calculate_depth(disparity, focal_length, baseline_cm):
 
     depth = np.zeros(disparity.shape, dtype=np.float32)
 
+    # SGBM mengisi piksel tanpa pasangan dengan nilai sekitar
+    # (MIN_DISPARITY - 1). Disparity yang terlalu dekat nol tidak stabil
+    # untuk rumus Z=fB/d karena dapat menghasilkan depth sangat besar.
     valid = (
         np.isfinite(disparity) &
-        (disparity > 0)
+        (disparity > max(0.5, float(MIN_DISPARITY))) &
+        (disparity < float(MIN_DISPARITY + NUM_DISPARITIES))
     )
 
     depth[valid] = (
@@ -319,6 +323,13 @@ def main():
 
         matcher = create_stereo_matcher()
 
+        # CLAHE membantu meningkatkan kontras lokal pada area yang teksturnya lemah.
+        # Dipakai identik pada kedua kamera agar karakteristik citra tetap sebanding.
+        clahe = cv2.createCLAHE(
+            clipLimit=2.0,
+            tileGridSize=(8, 8)
+        )
+
         disparity_writer, heatmap_writer = create_writers(
             fps_left
         )
@@ -361,15 +372,26 @@ def main():
                 cv2.COLOR_BGR2GRAY
             )
 
-            # Menghitung disparity
+            # Peningkatan kontras lokal; parameter sama untuk kiri dan kanan.
+            gray_left = clahe.apply(gray_left)
+            gray_right = clahe.apply(gray_right)
+
+            # Menghitung disparity dalam fixed-point (skala 16 dari OpenCV).
             disparity_raw = matcher.compute(
                 gray_left,
                 gray_right
             )
 
-            disparity = (
-                disparity_raw.astype(np.float32) / 16.0
+            # Hilangkan speckle kecil pada disparity fixed-point.
+            # Nilai invalid bawaan SGBM tetap dipertahankan sebagai invalid.
+            cv2.filterSpeckles(
+                disparity_raw,
+                newVal=(MIN_DISPARITY - 1) * 16,
+                maxSpeckleSize=80,
+                maxDiff=2 * 16
             )
+
+            disparity = disparity_raw.astype(np.float32) / 16.0
 
             # Menghitung depth
             depth, valid = calculate_depth(
@@ -377,6 +399,22 @@ def main():
                 focal_length,
                 baseline_cm
             )
+
+            # Statistik kualitas disparity untuk diagnosis.
+            valid_ratio = 100.0 * float(np.count_nonzero(valid)) / valid.size
+            if np.any(valid):
+                median_disp = float(np.median(disparity[valid]))
+                median_depth_valid = focal_length * baseline_cm / median_disp
+            else:
+                median_disp = 0.0
+                median_depth_valid = 0.0
+
+            if frame_count % 30 == 0:
+                print(
+                    f"[FRAME {frame_count}] valid={valid_ratio:.1f}% | "
+                    f"median disparity={median_disp:.2f}px | "
+                    f"depth dari median disparity={median_depth_valid:.1f}cm"
+                )
 
             # Membuat visualisasi
             disparity_color = create_disparity_visual(

@@ -9,7 +9,14 @@ from datetime import datetime
 # KONFIGURASI
 
 VIDEO_DIR = "videos"
-CALIBRATION_FILE = "stereo_calibration.yaml"
+CALIBRATION_CANDIDATES = [
+    "result/stereo_calibration.yaml",
+    "stereo_calibration.yaml",
+]
+CALIBRATION_FILE = next(
+    (path for path in CALIBRATION_CANDIDATES if os.path.isfile(path)),
+    CALIBRATION_CANDIDATES[-1]
+)
 OUTPUT_DIR = "output/3d_measurement"
 IMAGE_SIZE = (640, 480)  # width, height sesuai kalibrasi
 
@@ -17,7 +24,7 @@ NUM_DISPARITIES = 128    # kelipatan 16
 BLOCK_SIZE = 5           # ganjil
 MIN_DEPTH_CM = 20.0
 MAX_DEPTH_CM = 500.0
-PATCH_RADIUS = 4
+PATCH_RADIUS = 5  # area 11x11; klik di bagian dalam permukaan objek
 PLAYBACK_DELAY_MS = 50   # sekitar 30 FPS; bisa diperlambat dengan nilai lebih besar
 
 WINDOW_NAME = "STEREO 3D MEASUREMENT - RECORDED VIDEO"
@@ -113,14 +120,73 @@ def calculate_disparity(frame_l, frame_r, matcher):
 
 
 def get_disparity_at(disparity, x, y):
+    """
+    Ambil median disparity dari area lokal.
+    Tidak memakai ambang simpangan baku yang terlalu ketat karena permukaan
+    objek polos sering hanya menghasilkan sedikit piksel disparity valid.
+    """
     h, w = disparity.shape
     x0, x1 = max(0, x - PATCH_RADIUS), min(w, x + PATCH_RADIUS + 1)
     y0, y1 = max(0, y - PATCH_RADIUS), min(h, y + PATCH_RADIUS + 1)
+
     patch = disparity[y0:y1, x0:x1]
     valid = patch[np.isfinite(patch) & (patch > 0.5)]
+
+    # Minimal 3 piksel valid untuk estimasi median.
     if valid.size < 3:
+        print(
+            f"[DISPARITY TIDAK VALID] pixel=({x},{y}), "
+            f"valid={valid.size}/{patch.size}, "
+            f"patch_min={float(np.min(patch)):.2f}, "
+            f"patch_max={float(np.max(patch)):.2f}"
+        )
         return None
-    return float(np.median(valid))
+
+    # Median mengurangi pengaruh beberapa nilai disparity ekstrem.
+    value = float(np.median(valid))
+    print(
+        f"[DISPARITY] pixel=({x},{y}), "
+        f"valid={valid.size}/{patch.size}, median={value:.3f}px, "
+        f"std={float(np.std(valid)):.3f}px"
+    )
+    return value
+
+
+def pixel_to_xyz_with_disparity(x, y, disparity_value, focal, baseline, cx, cy):
+    """Konversi piksel ke XYZ menggunakan disparity yang sudah divalidasi."""
+    if disparity_value is None or disparity_value <= 0.5:
+        return None
+    z = focal * baseline / disparity_value
+    if not MIN_DEPTH_CM <= z <= MAX_DEPTH_CM:
+        return None
+    X = (x - cx) * z / focal
+    Y = (y - cy) * z / focal
+    return np.array([X, Y, z], dtype=np.float64)
+
+
+def same_plane_distance(p1, p2, focal, baseline, cx, cy):
+    """
+    Estimasi jarak dua titik pada sisi datar yang sama menggunakan satu
+    disparity bersama (median kedua titik). Selisih disparity tetap dicetak
+    sebagai indikator kualitas, bukan langsung menggagalkan pengukuran.
+    """
+    d1, d2 = p1["disparity"], p2["disparity"]
+    if d1 is None or d2 is None or d1 <= 0.5 or d2 <= 0.5:
+        return None, None
+
+    disparity_gap = abs(d1 - d2)
+    common_disparity = float(np.median([d1, d2]))
+    z = focal * baseline / common_disparity
+
+    if not MIN_DEPTH_CM <= z <= MAX_DEPTH_CM:
+        return None, disparity_gap
+
+    x1, y1 = p1["pixel"]
+    x2, y2 = p2["pixel"]
+    dx = (x2 - x1) * z / focal
+    dy = (y2 - y1) * z / focal
+    distance = float(np.hypot(dx, dy))
+    return distance, disparity_gap
 
 
 def pixel_to_xyz(x, y, disparity, focal, baseline, cx, cy):
@@ -156,12 +222,55 @@ def on_mouse(event, x, y, flags, userdata):
     click_points.append(point)
     latest_point = point
 
+    print(
+        f"[TITIK] pixel=({x},{y}) | disparity={d:.3f} px | "
+        f"X={xyz[0]:.2f} cm, Y={xyz[1]:.2f} cm, Z={xyz[2]:.2f} cm"
+    )
+
     if len(click_points) == 1:
         message = f"Titik 1: X={xyz[0]:.2f}, Y={xyz[1]:.2f}, Z={xyz[2]:.2f} cm. Klik titik ujung kedua."
     elif len(click_points) == 2:
-        distance = float(np.linalg.norm(click_points[1]["xyz"] - click_points[0]["xyz"]))
-        measurements[current_mode].append({"p1": click_points[0], "p2": click_points[1], "distance_cm": distance})
-        message = f"{MODE_LABELS[current_mode]} terukur: {distance:.2f} cm. Pilih mode lain atau pasangan titik berikutnya."
+        p1, p2 = click_points
+
+        if current_mode in ("HEIGHT", "WIDTH"):
+            distance, disparity_gap = same_plane_distance(
+                p1, p2, userdata["focal"], userdata["baseline"],
+                userdata["cx"], userdata["cy"]
+            )
+            if distance is None:
+                message = (
+                    "Disparity kedua titik tidak konsisten. "
+                    "Klik ulang lebih ke tengah permukaan kotak."
+                )
+                print(
+                    f"[DITOLAK] disparity titik berbeda {disparity_gap:.3f} px; "
+                    f"d1={p1['disparity']:.3f}, d2={p2['disparity']:.3f}"
+                )
+                click_points = []
+                return
+        else:
+            distance = float(np.linalg.norm(p2["xyz"] - p1["xyz"]))
+
+        measurements[current_mode].append(
+            {"p1": p1, "p2": p2, "distance_cm": distance}
+        )
+        print(
+            f"[HASIL {MODE_LABELS[current_mode]}] {distance:.2f} cm | "
+            f"Z1={p1['xyz'][2]:.2f} cm, Z2={p2['xyz'][2]:.2f} cm | "
+            f"d1={p1['disparity']:.3f} px, d2={p2['disparity']:.3f} px"
+        )
+        if current_mode in ("HEIGHT", "WIDTH") and disparity_gap is not None:
+            message = (
+                f"{MODE_LABELS[current_mode]}: {distance:.2f} cm "
+                f"(beda disparity {disparity_gap:.2f}px)."
+            )
+            if disparity_gap > 4.0:
+                message += " Hasil perlu diverifikasi."
+        else:
+            message = (
+                f"{MODE_LABELS[current_mode]}: {distance:.2f} cm. "
+                "Pilih mode lain atau pasangan titik berikutnya."
+            )
         click_points = []
 
 
@@ -290,10 +399,13 @@ def main():
         if not ok_l or not ok_r:
             return None
 
-        if raw_l.shape[1::-1] != IMAGE_SIZE:
-            raw_l = cv2.resize(raw_l, IMAGE_SIZE, interpolation=cv2.INTER_AREA)
-        if raw_r.shape[1::-1] != IMAGE_SIZE:
-            raw_r = cv2.resize(raw_r, IMAGE_SIZE, interpolation=cv2.INTER_AREA)
+        if raw_l.shape[1::-1] != IMAGE_SIZE or raw_r.shape[1::-1] != IMAGE_SIZE:
+            raise RuntimeError(
+                "Resolusi video tidak sama dengan resolusi kalibrasi "
+                f"{IMAGE_SIZE}. Resolusi kiri={raw_l.shape[1::-1]}, "
+                f"kanan={raw_r.shape[1::-1]}. Rekam ulang pada 640x480 "
+                "atau kalibrasi ulang pada resolusi video tersebut."
+            )
 
         rect_l = cv2.remap(raw_l, map_l1, map_l2, cv2.INTER_LINEAR)
         rect_r = cv2.remap(raw_r, map_r1, map_r2, cv2.INTER_LINEAR)
@@ -309,7 +421,9 @@ def main():
     current_frame_l, current_frame_r, current_disparity = loaded
 
     print("\n=== STEREO 3D MEASUREMENT - VIDEO PLAYBACK ===")
+    print(f"File kalibrasi: {CALIBRATION_FILE}")
     print(f"Focal length: {focal:.3f} px | Baseline: {baseline:.3f} cm")
+    print(f"Resolusi kerja: {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]}")
     print("SPACE play/pause | LEFT/RIGHT step saat pause | 1 tinggi | 2 lebar | 3 panjang")
     print("Klik dua titik pada panel kiri saat pause | U undo | C clear | E export CSV | Q quit\n")
 
