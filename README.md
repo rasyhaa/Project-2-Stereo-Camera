@@ -299,4 +299,6 @@ Institut Teknologi Sepuluh Nopember (ITS)
 
 Program Studi Teknik Komputer
 
+Link Video : https://drive.google.com/drive/folders/1YhofslZmyHEZEiako2SojLrznFWeIuVZ?usp=sharing
+
 Repository: [Project-2-Stereo-Camera](https://github.com/rasyhaa/Project-2-Stereo-Camera)
